@@ -1,4 +1,3 @@
-
 #!/usr/bin/env python3
 
 import argparse
@@ -111,6 +110,80 @@ def multiword_guesses(words, word_count):
 
         if MIN_LENGTH <= len(candidate) <= MAX_LENGTH:
             yield candidate
+
+def crack_triples_fast(words, targets, cracked, output_path, progress_every):
+    encoded_words = [(word, word.encode("ascii")) for word in words]
+
+    remaining = set(targets) - set(cracked)
+    attempts = 0
+    newly_cracked = 0
+    start = time.time()
+
+    print(f"\n[triples] Starting. {len(remaining)} hashes remain.")
+
+    for first, first_bytes in encoded_words:
+        if not remaining:
+            break
+
+        first_hash = hashlib.sha1()
+        first_hash.update(first_bytes)
+
+        for second, second_bytes in encoded_words:
+            if not remaining:
+                break
+
+            base_length = len(first) + len(second)
+
+            if base_length + 3 > MAX_LENGTH:
+                continue
+
+            second_hash = first_hash.copy()
+            second_hash.update(second_bytes)
+
+            for third, third_bytes in encoded_words:
+                if base_length + len(third) > MAX_LENGTH:
+                    continue
+
+                final_hash = second_hash.copy()
+                final_hash.update(third_bytes)
+
+                digest = final_hash.hexdigest()
+                attempts += 1
+
+                if digest in remaining:
+                    password = first + second + third
+
+                    cracked[digest] = (password, "triples")
+                    remaining.remove(digest)
+
+                    user_ids = sorted(targets[digest])
+                    newly_cracked += len(user_ids)
+
+                    print(
+                        f"FOUND user(s) {', '.join(user_ids)}: "
+                        f"{password} [triples]"
+                    )
+
+                    save_results(targets, cracked, output_path)
+
+                if attempts % progress_every == 0:
+                    elapsed = time.time() - start
+                    rate = attempts / max(elapsed, 0.001)
+
+                    print(
+                        f"  Tried {attempts:,} triples. "
+                        f"Rate: {rate:,.0f} guesses/sec. "
+                        f"Remaining hashes: {len(remaining)}."
+                    )
+
+    print(
+        f"[triples] Finished. "
+        f"Attempts: {attempts:,}. "
+        f"New users found: {newly_cracked}. "
+        f"Time: {time.time() - start:.1f}s."
+    )
+
+    return attempts, newly_cracked
 
 
 def multiword_suffix_guesses(words, word_count, max_digits):
@@ -248,7 +321,7 @@ def main():
         #    combo_words, 2, args.suffix_max
         #)),
         #("triples", lambda: multiword_guesses(
-        #    combo_words, 3
+         #   combo_words, 3
         #)),
         #("triple_suffix", lambda: multiword_suffix_guesses(
         #    combo_words, 3, args.suffix_max
@@ -328,6 +401,18 @@ def main():
         )
 
         save_results(targets, cracked, args.output)
+
+    triple_attempts, triple_newly_cracked = crack_triples_fast(
+        combo_words,
+        targets,
+        cracked,
+        args.output,
+        args.progress_every
+    )
+
+    total_attempts += triple_attempts
+
+    save_results(targets, cracked, args.output)
 
     cracked_users = sum(
         len(targets[digest])
